@@ -1,5 +1,25 @@
 # Markdown Preview (`mdpeek`)
 
+[![Go](https://img.shields.io/badge/Go-1.24%2B-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![Release](https://img.shields.io/github/v/release/zouxiaoliang/markdown-preview)](https://github.com/zouxiaoliang/markdown-preview/releases/latest)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+A TUI Markdown previewer for the terminal. Read agent-generated Markdown docs on remote Linux via SSH—without downloading files or opening a browser. Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [Glamour](https://github.com/charmbracelet/glamour).
+
+**Features:** headings, lists, tables, fenced code blocks · outline jump (`o`) · reload (`r`) · themes `dark` (default) / `light` / `notty` via `-theme` or `/theme` · slash commands
+
+## Install
+
+```sh
+go install github.com/zouxiaoliang/markdown-preview@latest
+```
+
+Or download a prebuilt binary from the [releases page](https://github.com/zouxiaoliang/markdown-preview/releases).
+
+Cross-compile via Makefile: `make linux-amd64`, `make darwin-arm64`, etc. Build the short alias with `make mdpeek`.
+
+---
+
 **在终端直接阅读远程 Linux 上由 AI agent 生成的 Markdown 文档。** 用 iTerm2 等终端通过 SSH 登录远程机器后，可以直接打开 agent 写好的计划、分析报告或运行记录，不必把文件下载到本地，也不必打开浏览器。
 
 `mdpeek`（Markdown Peek）支持渲染标题、列表、表格和围栏代码块，并随终端宽度调整换行。长文档可以按 `o` 搜索并跳转到标题；agent 更新文件后，按 `r` 就能重新读取。
