@@ -6,7 +6,16 @@
 
 A TUI Markdown previewer for the terminal. Read agent-generated Markdown docs on remote Linux via SSH—without downloading files or opening a browser. Built with [Bubble Tea](https://github.com/charmbracelet/bubbletea) and [Glamour](https://github.com/charmbracelet/glamour).
 
+![mdpeek preview](docs/demo-preview.png)
+
 **Features:** headings, lists, tables, fenced code blocks · outline jump (`o`) · reload (`r`) · themes `dark` (default) / `light` / `notty` via `-theme` or `/theme` · slash commands
+
+<details>
+<summary>Demo: outline, scroll, search | 演示：大纲、滚动、搜索</summary>
+
+![mdpeek demo](docs/demo.gif)
+
+</details>
 
 ## Install
 
@@ -21,6 +30,8 @@ Cross-compile via Makefile: `make linux-amd64`, `make darwin-arm64`, etc. Build 
 ---
 
 **在终端直接阅读远程 Linux 上由 AI agent 生成的 Markdown 文档。** 用 iTerm2 等终端通过 SSH 登录远程机器后，可以直接打开 agent 写好的计划、分析报告或运行记录，不必把文件下载到本地，也不必打开浏览器。
+
+![Mermaid 流程图与目录树渲染](docs/demo-mermaid.png)
 
 `mdpeek`（Markdown Peek）支持渲染标题、列表、表格和围栏代码块，并随终端宽度调整换行。长文档可以按 `o` 搜索并跳转到标题；agent 更新文件后，按 `r` 就能重新读取。
 
