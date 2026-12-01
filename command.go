@@ -20,12 +20,22 @@ var previewCommands = []slashCommand{
 	{"reload", "Reload the current file"},
 	{"top", "Jump to the top"},
 	{"bottom", "Jump to the bottom"},
+	{"search", "Search the current document"},
 	{"quit", "Exit the preview"},
 }
 
-func commandMatches(draft string) []slashCommand {
+var directoryCommands = append(slices.Clone(previewCommands), slashCommand{"explorer", "Browse files in the directory"})
+
+func (p preview) commandMatches(draft string) []slashCommand {
 	if !strings.ContainsAny(draft, " \t") {
-		return rankCommands(previewCommands, draft)
+		commands := previewCommands
+		if p.explorer.root != "" {
+			commands = directoryCommands
+		}
+		if p.mermaidImages {
+			commands = append(slices.Clone(commands), slashCommand{"mermaid", "Preview the nearest Mermaid diagram"})
+		}
+		return rankCommands(commands, draft)
 	}
 	fields := strings.Fields(draft)
 	query := ""
@@ -55,16 +65,7 @@ func rankCommands(commands []slashCommand, query string) []slashCommand {
 	}
 	var matched []match
 	for _, command := range commands {
-		score, ok := 0, true
-		for _, token := range tokens {
-			var value int
-			value, ok = commandScore(token, command.name)
-			if !ok {
-				break
-			}
-			score += value
-		}
-		if ok {
+		if score, ok := fuzzyScore(tokens, command.name); ok {
 			matched = append(matched, match{command, score})
 		}
 	}
@@ -76,9 +77,21 @@ func rankCommands(commands []slashCommand, query string) []slashCommand {
 	return result
 }
 
-// gbot/Pi scores ordered subsequences, favoring exact names, word starts and runs.
-func commandScore(query, name string) (int, bool) {
+func fuzzyScore(tokens []string, name string) (int, bool) {
 	text := []rune(name)
+	score := 0
+	for _, token := range tokens {
+		value, ok := subsequenceScore(token, name, text)
+		if !ok {
+			return 0, false
+		}
+		score += value
+	}
+	return score, true
+}
+
+// gbot/Pi scores ordered subsequences, favoring exact names, word starts and runs.
+func subsequenceScore(query, name string, text []rune) (int, bool) {
 	score, last, consecutive := 0, -1, 0
 	for _, wanted := range query {
 		i := last + 1
@@ -120,7 +133,7 @@ func (p *preview) handleCommandKey(key tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 	if !key.Paste && p.commandCompletionActive() {
-		candidates := commandMatches(p.command)
+		candidates := p.commandMatches(p.command)
 		n := len(candidates)
 		switch key.String() {
 		case "esc":
@@ -212,6 +225,12 @@ func (p *preview) submitCommand() tea.Cmd {
 		p.applyTheme(fields[1])
 	case len(fields) == 1 && fields[0] == "outline":
 		p.openOutline()
+	case len(fields) == 1 && fields[0] == "search":
+		p.openDocumentSearch()
+	case len(fields) == 1 && fields[0] == "mermaid":
+		return p.openDiagram()
+	case len(fields) == 1 && fields[0] == "explorer" && p.explorer.root != "":
+		p.openExplorer()
 	case len(fields) == 1 && fields[0] == "reload":
 		p.reload()
 	case len(fields) == 1 && fields[0] == "top":
@@ -236,7 +255,7 @@ func (p preview) commandView() string {
 	}
 	rows := []string{prompt}
 	if p.commandCompletionActive() && view.Height >= 3 {
-		candidates := commandMatches(p.command)
+		candidates := p.commandMatches(p.command)
 		height := min(6, view.Height-2)
 		visible := min(len(candidates), max(1, height-1))
 		start := clampChoice(p.commandChoice-visible/2, len(candidates)-visible)

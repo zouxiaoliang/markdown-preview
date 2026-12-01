@@ -11,10 +11,7 @@ import (
 	style "github.com/charmbracelet/glamour/ansi"
 	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/x/ansi"
-	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
-	"github.com/yuin/goldmark/extension"
-	"github.com/yuin/goldmark/text"
 )
 
 type outlineHeading struct {
@@ -45,14 +42,11 @@ func outlineStyle(theme string) style.StyleConfig {
 	return cfg
 }
 
-func markdownOutline(source string) []outlineHeading {
-	data := []byte(source)
-	md := goldmark.New(goldmark.WithExtensions(extension.GFM, extension.DefinitionList))
-	doc := md.Parser().Parse(text.NewReader(data))
+func markdownOutline(document ast.Node, source []byte) []outlineHeading {
 	var headings []outlineHeading
-	_ = ast.Walk(doc, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+	_ = ast.Walk(document, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if h, ok := node.(*ast.Heading); ok && entering {
-			title := strings.Join(strings.Fields(string(h.Text(data))), " ")
+			title := strings.Join(strings.Fields(string(h.Text(source))), " ")
 			if title == "" {
 				title = "(untitled)"
 			}

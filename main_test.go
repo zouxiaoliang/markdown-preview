@@ -44,6 +44,15 @@ func TestPreviewScrollAndResize(t *testing.T) {
 	}
 }
 
+func TestEscapeDoesNotQuitPreview(t *testing.T) {
+	model := preview{theme: "notty", source: "# Preview"}
+	ready, _ := model.Update(tea.WindowSizeMsg{Width: 40, Height: 8})
+	next, cmd := ready.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if cmd != nil || next.View() != ready.View() {
+		t.Fatal("Escape should leave the preview unchanged without quitting")
+	}
+}
+
 func TestThemePalette(t *testing.T) {
 	p := preview{theme: "notty", source: "# Preview\n\n" + strings.Repeat("Paragraph.\n\n", 20)}
 	update := func(msg tea.Msg) tea.Cmd {
@@ -254,8 +263,8 @@ func TestSlashActions(t *testing.T) {
 		}
 	}
 	press(tea.KeyUp)
-	if view := p.View(); !strings.Contains(view, "→ /quit") || !strings.Contains(view, "6/6") {
-		t.Fatal("the sixth command should scroll into view when selection wraps")
+	if view := p.View(); !strings.Contains(view, "→ /quit") || !strings.Contains(view, "7/7") {
+		t.Fatal("the last command should scroll into view when selection wraps")
 	}
 	input("rld")
 	press(tea.KeyTab)

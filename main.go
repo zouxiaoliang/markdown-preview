@@ -4,13 +4,13 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"unicode"
 
 	"github.com/charmbracelet/bubbles/viewport"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/glamour"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -27,6 +27,13 @@ type preview struct {
 	selectedTheme       int
 	outline             outlinePicker
 	headings            []outlineHeading
+	explorer            fileExplorer
+	rendered            []string
+	search              documentSearch
+	mermaidImages       bool
+	diagrams            []mermaidBlock
+	diagram             diagramPreview
+	inline              inlineDiagrams
 }
 
 type paletteMode uint8
@@ -36,6 +43,9 @@ const (
 	paletteCommand
 	paletteTheme
 	paletteOutline
+	paletteExplorer
+	paletteDocumentSearch
+	paletteMermaid
 )
 
 var themes = []string{"dark", "light", "notty"}
@@ -45,7 +55,7 @@ func (p *preview) applyTheme(theme string) {
 	p.theme = theme
 	p.status = "Theme: " + theme
 	if p.ready {
-		p.render()
+		p.renderDocument(true)
 	}
 }
 
@@ -78,12 +88,34 @@ func (p *preview) handlePaletteKey(key tea.KeyMsg) tea.Cmd {
 func (p preview) Init() tea.Cmd { return nil }
 
 func (p preview) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if key, ok := msg.(tea.KeyMsg); ok && (key.Type == tea.KeyCtrlC ||
+		(p.palette == paletteClosed && key.String() == "q")) {
+		p.closeExplorerSearch()
+		p.inline.stop()
+		return p, tea.Quit
+	}
+	wasDisplaying := len(p.inline.pictures) > 0
+	cmd := p.update(msg)
+	if !p.mermaidImages {
+		return p, cmd
+	}
+	p.pruneDiagramCache()
+	p.refreshInlinePictures()
+	next := p.requestDiagram()
+	if wasDisplaying && len(p.inline.pictures) == 0 && cmd == nil {
+		cmd = tea.ClearScreen
+	}
+	return p, tea.Batch(cmd, next)
+}
+
+func (p *preview) update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		width, height := max(1, msg.Width), max(1, msg.Height-1)
 		p.showFooter = msg.Height > 1
 		if !p.ready {
 			p.viewport = viewport.New(width, height)
+			p.viewport.SetHorizontalStep(4)
 			p.ready = true
 			p.render()
 		} else {
@@ -94,18 +126,28 @@ func (p preview) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			p.viewport.SetYOffset(p.viewport.YOffset)
 		}
-		return p, nil
+		if p.palette == paletteMermaid {
+			p.diagram.refresh(p.viewport.Width, p.diagramHeight())
+			return tea.ClearScreen
+		}
+		return nil
 	case tea.KeyMsg:
-		if msg.Type == tea.KeyCtrlC {
-			return p, tea.Quit
+		if p.palette == paletteMermaid {
+			return p.handleDiagramKey(msg)
+		}
+		if p.palette == paletteExplorer {
+			return p.handleExplorerKey(msg)
 		}
 		if p.palette == paletteOutline {
 			p.handleOutlineKey(msg)
-			return p, nil
+			return nil
+		}
+		if p.palette == paletteDocumentSearch {
+			p.handleDocumentSearchKey(msg)
+			return nil
 		}
 		if p.palette == paletteCommand || p.palette == paletteTheme {
-			cmd := p.handlePaletteKey(msg)
-			return p, cmd
+			return p.handlePaletteKey(msg)
 		}
 		switch msg.String() {
 		case "/":
@@ -114,55 +156,102 @@ func (p preview) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			p.commandCursor = 0
 			p.commandDismissed = false
 			p.commandChoice = 0
-			return p, nil
-		case "q", "esc":
-			return p, tea.Quit
+			return nil
 		case "o":
 			p.openOutline()
-			return p, nil
+			return nil
+		case "s":
+			p.openDocumentSearch()
+			return nil
+		case "m":
+			return p.openDiagram()
+		case "n", "N":
+			step := 1
+			if msg.String() == "N" {
+				step = -1
+			}
+			p.moveDocumentMatch(step)
+			return nil
+		case "e":
+			if p.explorer.root != "" {
+				p.openExplorer()
+				return nil
+			}
 		case "r":
 			p.reload()
-			return p, nil
+			return nil
 		case "g", "home":
 			if p.ready {
 				p.viewport.GotoTop()
 			}
-			return p, nil
+			return nil
 		case "G", "end":
 			if p.ready {
 				p.viewport.GotoBottom()
 			}
-			return p, nil
+			return nil
 		}
+	case tea.MouseMsg:
+		if p.palette == paletteMermaid {
+			p.handleDiagramMouse(msg)
+			return nil
+		}
+		if p.palette == paletteExplorer {
+			p.handleExplorerMouse(msg)
+			return nil
+		}
+	case explorerScanMsg:
+		p.finishExplorerSearch(msg)
+		return nil
+	case diagramResult:
+		p.finishDiagram(msg)
+		return nil
 	}
 	if !p.ready || p.palette != paletteClosed {
-		return p, nil
+		return nil
 	}
 	var cmd tea.Cmd
 	p.viewport, cmd = p.viewport.Update(msg)
-	return p, cmd
+	return cmd
 }
 
 func (p *preview) render() {
-	offset := p.viewport.YOffset
-	p.headings = markdownOutline(p.source)
-	renderer, err := glamour.NewTermRenderer(
-		glamour.WithStyles(outlineStyle(p.theme)),
-		glamour.WithWordWrap(p.viewport.Width),
-	)
-	if err == nil {
-		var rendered string
-		rendered, err = renderer.Render(p.source)
-		if err == nil {
-			rendered = indexHeadingRows(rendered, p.headings)
-			p.viewport.SetContent(strings.TrimSuffix(rendered, "\n"))
-			p.viewport.SetYOffset(offset)
-			return
+	p.renderDocument(false)
+}
+
+func (p *preview) renderDocument(invalidateImages bool) {
+	if p.explorer.root != "" && p.path == "" {
+		return
+	}
+	top, saved := inlineAnchor{}, inlineAnchor{}
+	if p.mermaidImages {
+		top, saved = p.inlineAnchor(p.viewport.YOffset), p.inlineAnchor(p.search.savedOffset)
+		if invalidateImages {
+			p.resetInlineDiagrams()
 		}
 	}
+	rendered, headings, diagrams, err := renderMarkdownMode(p.source, p.theme, p.viewport.Width, p.mermaidImages)
+	p.headings, p.diagrams = headings, diagrams
+	if err == nil {
+		if !p.mermaidImages {
+			p.setRenderedContent(rendered)
+			return
+		}
+		if len(p.inline.assets) != len(diagrams) {
+			p.resetInlineDiagrams()
+			p.inline.assets = make([]diagramAsset, len(diagrams))
+		}
+		p.inline.lines = strings.Split(rendered, "\n")
+		p.inline.headings = headings
+		for index, diagram := range diagrams {
+			p.inline.assets[index].baseRow = diagram.row
+		}
+		p.layoutInlineDiagrams(top, saved)
+		return
+	}
+	p.resetInlineDiagrams()
 	p.status = "Render failed: " + err.Error()
-	p.viewport.SetContent(p.source)
-	p.viewport.SetYOffset(offset)
+	p.setRenderedContent(p.source)
 }
 
 func (p preview) View() string {
@@ -177,11 +266,41 @@ func (p preview) View() string {
 		footer = fmt.Sprintf("[%s] · ↑/↓ choose · Enter apply · Esc cancel", themes[p.selectedTheme])
 	case paletteOutline:
 		return p.outlineView()
+	case paletteExplorer:
+		return p.explorerView()
+	case paletteDocumentSearch:
+		return p.documentSearchView()
+	case paletteMermaid:
+		return p.diagramView()
 	default:
 		if !p.showFooter {
-			return p.viewport.View()
+			return p.documentViewportView()
 		}
-		footer = fmt.Sprintf("%3.0f%%  / commands · ↑/↓ scroll", p.viewport.ScrollPercent()*100)
+		footer = fmt.Sprintf("%3.0f%%  / commands · s search · ↑/↓ scroll", p.viewport.ScrollPercent()*100)
+		if p.explorer.root != "" {
+			if p.path == "" {
+				footer = "No file open · e files · / commands"
+			} else {
+				name, _ := filepath.Rel(p.explorer.root, p.path)
+				footer = fmt.Sprintf("%3.0f%%  %s · e files · s search · / commands", p.viewport.ScrollPercent()*100, explorerText(name))
+			}
+		}
+		if strings.TrimSpace(p.search.query) != "" {
+			footer = p.search.summary() + " · n/N next/prev · " + footer
+		}
+		if p.mermaidImages && len(p.diagrams) != 0 {
+			hint := "m preview"
+			index := p.nearestDiagram()
+			if p.diagramDistance(index) == 0 {
+				switch {
+				case p.inline.assets[index].err != nil:
+					hint = "Mermaid unavailable · m details"
+				case p.inline.cancel != nil && p.inline.pending == index:
+					hint = "Rendering Mermaid…"
+				}
+			}
+			footer = hint + " · " + footer
+		}
 		if p.status != "" {
 			footer = strings.Join(strings.Fields(cleanText(p.status)), " ") + " · " + footer
 		}
@@ -190,7 +309,7 @@ func (p preview) View() string {
 	if !p.showFooter {
 		return footer
 	}
-	return p.viewport.View() + "\n" + footer
+	return p.withInlineDiagrams(p.documentViewportView() + "\n" + footer)
 }
 
 func cleanText(s string) string {
@@ -205,8 +324,9 @@ func cleanText(s string) string {
 func main() {
 	flags := flag.NewFlagSet("markdown-preview", flag.ExitOnError)
 	theme := flags.String("theme", "dark", "rendering theme: dark, light, or notty (no color)")
+	images := flags.Bool("mermaid-images", defaultMermaidImages(), "show Mermaid images in iTerm2")
 	flags.Usage = func() {
-		fmt.Fprintln(flags.Output(), "Usage: markdown-preview [options] <file.md>")
+		fmt.Fprintln(flags.Output(), "Usage: markdown-preview [options] <file-or-directory>")
 		flags.PrintDefaults()
 	}
 	flags.Parse(os.Args[1:])
@@ -218,20 +338,57 @@ func main() {
 		fmt.Fprintln(os.Stderr, "markdown-preview: theme must be dark, light, or notty")
 		os.Exit(2)
 	}
-	path := flags.Arg(0)
-	data, err := os.ReadFile(path)
+	model, err := newPreview(flags.Arg(0), *theme)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "markdown-preview:", cleanText(err.Error()))
 		os.Exit(1)
 	}
-	model := preview{path: path, theme: *theme, source: cleanText(string(data))}
+	model.mermaidImages = *images
 	if _, err := tea.NewProgram(model, tea.WithAltScreen(), tea.WithMouseCellMotion()).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "markdown-preview:", err)
 		os.Exit(1)
 	}
 }
 
+func newPreview(path, theme string) (preview, error) {
+	model := preview{theme: theme}
+	info, err := os.Stat(path)
+	if err != nil {
+		return model, err
+	}
+	if info.IsDir() {
+		model.explorer.root, err = filepath.Abs(path)
+		if err != nil {
+			return model, err
+		}
+		model.openExplorer()
+		return model, nil
+	}
+	err = model.openFile(path)
+	return model, err
+}
+
+func (model *preview) openFile(path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	model.path, model.source = path, cleanText(string(data))
+	model.status = ""
+	model.search = documentSearch{}
+	if model.ready {
+		model.viewport.GotoTop()
+		model.viewport.SetXOffset(0)
+		model.renderDocument(true)
+	}
+	return nil
+}
+
 func (p *preview) reload() {
+	if p.explorer.root != "" && p.path == "" {
+		p.status = "No file to reload"
+		return
+	}
 	data, err := os.ReadFile(p.path)
 	if err != nil {
 		p.status = "Reload failed: " + err.Error()
@@ -240,6 +397,6 @@ func (p *preview) reload() {
 	p.source = cleanText(string(data))
 	p.status = "Reloaded"
 	if p.ready {
-		p.render()
+		p.renderDocument(true)
 	}
 }
